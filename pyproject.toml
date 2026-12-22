@@ -14,7 +14,7 @@ dependencies = [
     "scipy",
     "scikit-learn",
     "xgboost",
-    "wfdb",
+    "wfdb>=6.3,<7",
     "joblib",
 ]
 
