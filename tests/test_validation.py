@@ -104,3 +104,57 @@ def test_dataset_validation_failure(monkeypatch, tmp_path):
         match=f"Record {ALL_RECORDS[0]} failed validation",
     ):
         validate_dataset(tmp_path)
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        (1000,),
+        (0, 2),
+        (1000, 0),
+    ],
+)
+def test_invalid_ecg_dimensions(mock_ecg, tmp_path, shape):
+    record, _ = mock_ecg
+    record.signals.values = np.zeros(shape)
+
+    with pytest.raises(ValueError, match="signal dimensions"):
+        validate_record("101", tmp_path)
+
+
+def test_empty_annotations(mock_ecg, tmp_path):
+    _, annotations = mock_ecg
+    annotations.sample_indices = np.array([], dtype=int)
+
+    with pytest.raises(ValueError, match="No ECG annotations"):
+        validate_record("101", tmp_path)
+
+
+def test_main(monkeypatch, capsys):
+    from cardionexus.validation import main
+
+    results = [
+        {
+            "record_id": "101",
+            "validation_status": "passed",
+            "number_of_samples": 1000,
+        },
+        {
+            "record_id": "102",
+            "validation_status": "passed",
+            "number_of_samples": 1500,
+        },
+    ]
+
+    monkeypatch.setattr(
+        "cardionexus.validation.validate_dataset",
+        lambda data_dir: results,
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+
+    assert "Record 101: PASSED" in output
+    assert "Record 102: PASSED" in output
+    assert "Validated 2 recordings." in output
+    assert "Total samples per channel: 2,500" in output

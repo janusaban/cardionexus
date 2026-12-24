@@ -1,0 +1,35 @@
+:root {
+  font-family: Inter, Arial, Helvetica, sans-serif;
+  color: #233a31;
+  background: #f3f6f4;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+select,
+input {
+  font-family: inherit;
+}
+
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid #07866f;
+  outline-offset: 2px;
+}
+
+#root {
+  min-height: 100vh;
+}

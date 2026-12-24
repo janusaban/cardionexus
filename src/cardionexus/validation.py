@@ -29,7 +29,7 @@ def validate_record(record_id: str, data_dir: Path) -> dict:
     if record.metadata.fs != 360:
         raise ValueError("Unexpected ECG sampling frequency.")
 
-    if signal.ndim != 2 or signal.shape[0] == 0:
+    if signal.ndim != 2 or signal.size == 0:
         raise ValueError("Invalid ECG signal dimensions.")
 
     if not np.isfinite(signal).all():
@@ -71,7 +71,7 @@ def validate_dataset(data_dir: Path) -> list[dict]:
     return results
 
 
-if __name__ == "__main__":
+def main() -> None:
     results = validate_dataset(Path("data/raw"))
 
     for result in results:
@@ -87,3 +87,7 @@ if __name__ == "__main__":
     )
 
     print(f"Total samples per channel: {total_samples:,}")
+
+
+if __name__ == "__main__":
+    main()

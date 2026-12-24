@@ -1,0 +1,16 @@
+.git
+.github
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+**/__pycache__
+**/*.pyc
+*.egg-info
+.venv
+.DS_Store
+
+data/
+models/
+results/
+frontend/

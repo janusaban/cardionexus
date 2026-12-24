@@ -231,3 +231,20 @@ data/processed/
 models/artifacts/
 checkpoints/
 mlruns/
+
+
+# CardioNexus local datasets
+/data/
+
+# Trained model weights and preprocessors
+/models/
+
+# Generated research artifacts
+/results/
+
+# Environment configuration and secrets
+.env.*
+!.env.example
+
+# macOS system files
+.DS_Store

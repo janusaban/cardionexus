@@ -15,3 +15,12 @@ DS2_RECORDS = (
 )
 
 ALL_RECORDS = DS1_RECORDS + DS2_RECORDS
+
+# Strict patient-independent evaluation.
+# Records 201 and 202 belong to the same subject.
+PATIENT_DS1_RECORDS = tuple(
+    record for record in DS1_RECORDS
+    if record != "201"
+)
+
+PATIENT_DS2_RECORDS = DS2_RECORDS + ("201",)
