@@ -1,0 +1,70 @@
+name: CardioNexus Container Publishing
+
+on:
+  workflow_run:
+    workflows: ["CardioNexus CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Publish Docker images to GHCR
+
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      IMAGE_PREFIX: ghcr.io/janusaban/cardionexus
+      REVISION: ${{ github.event.workflow_run.head_sha }}
+
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Build backend image
+        run: |
+          docker build \
+            --label org.opencontainers.image.source=https://github.com/janusaban/cardionexus \
+            --label org.opencontainers.image.revision="$REVISION" \
+            -t "$IMAGE_PREFIX-backend:sha-$REVISION" \
+            .
+
+      - name: Build frontend image
+        run: |
+          docker build \
+            --label org.opencontainers.image.source=https://github.com/janusaban/cardionexus \
+            --label org.opencontainers.image.revision="$REVISION" \
+            -t "$IMAGE_PREFIX-frontend:sha-$REVISION" \
+            ./frontend
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Publish backend image
+        run: |
+          docker push "$IMAGE_PREFIX-backend:sha-$REVISION"
+
+      - name: Publish frontend image
+        run: |
+          docker push "$IMAGE_PREFIX-frontend:sha-$REVISION"
+
+      - name: Log out from registry
+        if: always()
+        run: docker logout ghcr.io
