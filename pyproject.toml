@@ -16,6 +16,14 @@ dependencies = [
     "xgboost",
     "wfdb>=6.3,<7",
     "joblib",
+    "torch",
+    "matplotlib",
+    "fastapi",
+    "uvicorn",
+    "pydantic>=2,<3",
+    "httpx",
+    "mcp>=1,<2",
+    "ollama>=0.6,<0.7",
 ]
 
 [project.optional-dependencies]
