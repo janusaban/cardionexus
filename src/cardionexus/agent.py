@@ -11,7 +11,10 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from ollama import AsyncClient
 
-from cardionexus.agent_followup import resolve_benchmark_followup
+from cardionexus.agent_followup import (
+    resolve_benchmark_comparison,
+    resolve_benchmark_followup,
+)
 from cardionexus.agent_grounding import (
     finalize_research_answer,
     format_benchmark_table,
@@ -1589,22 +1592,44 @@ async def run_agent(
             "tool_calls": [],
         }
 
-    # Initialize the Ollama client.
+    # Resolve structured benchmark requests before LLM inference.
 
-    client = AsyncClient(
-        host=OLLAMA_URL,
-        timeout=180.0,
+    benchmark_plan = (
+        resolve_benchmark_comparison(question)
+        or resolve_benchmark_followup(
+            question,
+            prepare_history(history),
+        )
     )
 
-    # Classify the user's intent.
+    if benchmark_plan is not None:
 
-    classification = await classify_intent(
-        client,
-        question,
-        model,
-        history=history,
-        include_plan=True,
-    )
+        print(
+            "Deterministic benchmark route selected.",
+            flush=True,
+        )
+
+        classification = {
+            "intent": "research",
+            "overall_benchmark_metric": benchmark_plan["metric"],
+        }
+
+    else:
+
+        # Initialize Ollama only when LLM inference is necessary.
+
+        client = AsyncClient(
+            host=OLLAMA_URL,
+            timeout=180.0,
+        )
+
+        classification = await classify_intent(
+            client,
+            question,
+            model,
+            history=history,
+            include_plan=True,
+        )
 
     if isinstance(classification, dict):
         intent = classification["intent"]
@@ -1740,76 +1765,66 @@ async def run_agent(
             flush=True,
         )
 
-        # Deterministic benchmark follow-up routing.
+        # Execute deterministic benchmark requests directly.
 
-        if (
-            intent == "research"
-            and "get_model_benchmark" in allowed_tools
-        ):
-            followup_plan = resolve_benchmark_followup(
-                question,
-                prepare_history(history),
+        if benchmark_plan is not None:
+
+            if "get_model_benchmark" not in allowed_tools:
+                raise RuntimeError(
+                    "Required benchmark tool is unavailable."
+                )
+
+            result = await session.call_tool(
+                "get_model_benchmark",
+                arguments=benchmark_plan,
             )
 
-            if followup_plan is not None:
-
-                print(
-                    "Contextual benchmark fast path.",
-                    flush=True,
+            if result.isError:
+                raise RuntimeError(
+                    "Deterministic benchmark retrieval failed."
                 )
 
-                result = await session.call_tool(
-                    "get_model_benchmark",
-                    arguments=followup_plan,
+            data = result.structuredContent
+
+            if not isinstance(data, dict):
+                raise TypeError(
+                    "Invalid benchmark result format."
                 )
 
-                if result.isError:
-                    raise RuntimeError(
-                        "Contextual benchmark retrieval failed."
-                    )
+            expected = {
+                (item["model"], item["stage"])
+                for item in benchmark_plan["configurations"]
+            }
 
-                data = result.structuredContent
+            actual = {
+                (item["model"], item["stage"])
+                for item in data["results"]
+            }
 
-                if not isinstance(data, dict):
-                    raise TypeError(
-                        "Invalid benchmark result format."
-                    )
+            if (
+                actual != expected
+                or len(data["results"]) != len(expected)
+                or data["configurations_evaluated"] != len(expected)
+                or data["ranking_metric"] != benchmark_plan["metric"]
+            ):
+                raise RuntimeError(
+                    "Unexpected deterministic benchmark result."
+                )
 
-                expected = {
-                    (item["model"], item["stage"])
-                    for item in followup_plan["configurations"]
-                }
+            executed_tools.append({
+                "tool": "get_model_benchmark",
+                "arguments": benchmark_plan,
+                "result": data,
+            })
 
-                actual = {
-                    (item["model"], item["stage"])
-                    for item in data["results"]
-                }
-
-                if (
-                    actual != expected
-                    or data["configurations_evaluated"]
-                    != len(expected)
-                    or data["ranking_metric"]
-                    != followup_plan["metric"]
-                ):
-                    raise RuntimeError(
-                        "Unexpected contextual benchmark result."
-                    )
-
-                executed_tools.append({
-                    "tool": "get_model_benchmark",
-                    "arguments": followup_plan,
-                    "result": data,
-                })
-
-                return {
-                    "answer": finalize_research_answer(
-                        "",
-                        executed_tools,
-                    ),
-                    "model": model,
-                    "tool_calls": executed_tools,
-                }
+            return {
+                "answer": finalize_research_answer(
+                    "",
+                    executed_tools,
+                ),
+                "model": model,
+                "tool_calls": executed_tools,
+            }
 
         # Mandatory article retrieval.
 

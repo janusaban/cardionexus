@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -102,9 +102,11 @@ def test_ambiguous_followup_not_resolved(question, previous):
     "wrong_metric",
     [False, True],
 )
-def test_contextual_benchmark_fast_path(
+@pytest.mark.parametrize("contextual", [False, True])
+def test_deterministic_benchmark_fast_path(
     monkeypatch,
     wrong_metric,
+    contextual,
 ):
     benchmark = {
         "evaluation": "Held-out benchmark DS2",
@@ -170,7 +172,7 @@ def test_contextual_benchmark_fast_path(
     monkeypatch.setattr(
         agent,
         "AsyncClient",
-        lambda **kwargs: SimpleNamespace(chat=chat),
+        Mock(return_value=SimpleNamespace(chat=chat)),
     )
 
     monkeypatch.setattr(
@@ -185,17 +187,23 @@ def test_contextual_benchmark_fast_path(
         mock_session,
     )
 
-    question = "Which one has the higher macro F1?"
+    question = (
+        "Which one has the higher macro F1?"
+        if contextual
+        else "Compare CNN Stage 3 and XGBoost Stage 3 by macro F1."
+    )
+
+    history = comparison_history() if contextual else []
 
     if wrong_metric:
         with pytest.raises(
             RuntimeError,
-            match="Unexpected contextual benchmark result",
+            match="Unexpected deterministic benchmark result",
         ):
             asyncio.run(
                 agent.run_agent(
                     question,
-                    history=comparison_history(),
+                    history=history,
                 )
             )
 
@@ -203,7 +211,7 @@ def test_contextual_benchmark_fast_path(
         result = asyncio.run(
             agent.run_agent(
                 question,
-                history=comparison_history(),
+                history=history,
             )
         )
 
@@ -227,3 +235,28 @@ def test_contextual_benchmark_fast_path(
     )
 
     chat.assert_not_called()
+    agent.classify_intent.assert_not_awaited()
+    agent.AsyncClient.assert_not_called()
+
+@pytest.mark.parametrize(
+    ("question", "expected_metric"),
+    [
+        ("Compare CNN S3 and XGBoost S3 by macro F1.", "macro_f1"),
+        ("Compare CNN S3 and Random Forest S4 by accuracy.", "accuracy"),
+        ("Compare CNN S3 and XGBoost S3.", "macro_f1"),
+        ("Compare CNN and XGBoost.", None),
+        ("Compare CNN S3 and CNN S3.", None),
+        ("Compare CNN S3 and XGBoost S3 and explain why.", None),
+    ],
+)
+def test_explicit_benchmark_routing(question, expected_metric):
+    from cardionexus.agent_followup import resolve_benchmark_comparison
+
+    result = resolve_benchmark_comparison(question)
+
+    if expected_metric is None:
+        assert result is None
+    else:
+        assert result is not None
+        assert result["metric"] == expected_metric
+        assert len(result["configurations"]) == 2
