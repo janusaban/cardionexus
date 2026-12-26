@@ -20,6 +20,11 @@ from cardionexus.agent_grounding import (
     format_benchmark_table,
     is_unresolved_reference,
 )
+from cardionexus.agent_knowledge import (
+    FAQ_TOOL,
+    render_verified_faq_answer,
+    resolve_article_faq,
+)
 
 OLLAMA_URL = os.getenv(
     "CARDIONEXUS_OLLAMA_URL",
@@ -714,7 +719,7 @@ def article_passages(executed_tools):
         data = call["result"]
 
         if (
-            call["tool"] == RAG_TOOL
+            call["tool"] in {RAG_TOOL, FAQ_TOOL}
             and isinstance(data, dict)
             and data.get("source") == "research_article"
             and data.get("collection") == "knowledge"
@@ -1602,6 +1607,8 @@ async def run_agent(
         )
     )
 
+    faq_topic = resolve_article_faq(question)
+
     if benchmark_plan is not None:
 
         print(
@@ -1612,6 +1619,18 @@ async def run_agent(
         classification = {
             "intent": "research",
             "overall_benchmark_metric": benchmark_plan["metric"],
+        }
+
+    elif faq_topic is not None:
+
+        print(
+            "Verified methodology route selected.",
+            flush=True,
+        )
+
+        classification = {
+            "intent": "article",
+            "overall_benchmark_metric": None,
         }
 
     else:
@@ -1730,6 +1749,61 @@ async def run_agent(
         await session.initialize()
 
         discovered_tools = await session.list_tools()
+
+        if faq_topic is not None:
+
+            if not any(
+                tool.name == FAQ_TOOL
+                for tool in discovered_tools.tools
+            ):
+                raise RuntimeError(
+                    "Verified methodology tool is unavailable."
+                )
+
+            result = await session.call_tool(
+                FAQ_TOOL,
+                arguments={"topic": faq_topic},
+            )
+
+            if result.isError:
+                raise RuntimeError(
+                    "Verified methodology retrieval failed."
+                )
+
+            data = result.structuredContent
+
+            if (
+                not isinstance(data, dict)
+                or data.get("source") != "research_article"
+                or data.get("collection") != "knowledge"
+                or data.get("topic") != faq_topic
+                or data.get("retrieval_method")
+                != "verified_source_lookup"
+            ):
+                raise RuntimeError(
+                    "Unexpected verified methodology result."
+                )
+
+            answer = render_verified_faq_answer(
+                faq_topic,
+                data["passages"],
+            )
+
+            executed_tools.append({
+                "tool": FAQ_TOOL,
+                "arguments": {"topic": faq_topic},
+                "result": data,
+            })
+
+            return {
+                "answer": finalize_routed_answer(
+                    "article",
+                    answer,
+                    executed_tools,
+                ),
+                "model": model,
+                "tool_calls": executed_tools,
+            }
 
         selected_tools = select_mcp_tools(
             discovered_tools.tools,
