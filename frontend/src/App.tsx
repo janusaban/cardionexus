@@ -20,9 +20,7 @@ import "./App.css";
 
 import ContinuousECG from "./ContinuousECG";
 
-const API =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000";
+import { API_BASE_URL as API } from "./apiConfig";
 
 const CLASSES = ["N", "S", "V", "F"] as const;
 
@@ -569,7 +567,7 @@ function App() {
         {health.error && (
 
           <div className="error-banner">
-            Cannot connect to FastAPI at {API}.
+            Cannot connect to FastAPI at {API || window.location.origin}.
             Make sure your backend server is running.
           </div>
 

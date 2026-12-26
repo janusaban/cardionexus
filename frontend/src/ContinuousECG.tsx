@@ -3,9 +3,7 @@ import Plot from "react-plotly.js";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 
-const API =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000";
+import { API_BASE_URL as API } from "./apiConfig";
 
 const CLASSES = ["N", "S", "V", "F"] as const;
 
