@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import ReactMarkdown from "react-markdown";
@@ -11,9 +11,27 @@ import "katex/dist/katex.min.css";
 import "./ResearchCopilot.css";
 
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ??
-  "http://127.0.0.1:8000";
+import {
+  API_BASE_URL,
+  ConversationApiError,
+  createConversation,
+  loadConversation,
+  sendPersistentQuestion,
+  deleteConversation,
+  readCredentials,
+  storeCredentials,
+  clearCredentials,
+} from "./conversationClient";
+
+import type {
+  ConversationCredentials,
+  ConversationHistory,
+} from "./conversationClient";
+
+const PERSISTENCE_ENABLED =
+  import.meta.env.VITE_CONVERSATION_PERSISTENCE !== undefined
+    ? import.meta.env.VITE_CONVERSATION_PERSISTENCE === "true"
+    : import.meta.env.PROD;
 
 
 interface ToolEvidence {
@@ -34,6 +52,7 @@ interface ChatTurn {
   question: string;
   response?: AgentResponse;
   error?: string;
+  restored?: boolean;
 }
 
 
@@ -79,28 +98,158 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 
-export default function ResearchCopilot() {
+function restoreTurns(
+  history: ConversationHistory
+): ChatTurn[] {
+
+  const restored: ChatTurn[] = [];
+
+  for (let index = 0; index < history.messages.length; index += 2) {
+
+    restored.push({
+      question: history.messages[index].content,
+      response: {
+        answer: history.messages[index + 1].content,
+        model: "",
+        tool_calls: [],
+      },
+      restored: true,
+    });
+
+  }
+
+  return restored;
+}
+
+
+function forgetCredentials(
+  credentials: ConversationCredentials
+): void {
+
+  if (
+    readCredentials()?.conversation_id ===
+    credentials.conversation_id
+  ) {
+    clearCredentials();
+  }
+
+}
+
+
+export default function ResearchCopilot({
+  persistent = PERSISTENCE_ENABLED,
+}: {
+  persistent?: boolean;
+} = {}) {
 
   const [question, setQuestion] = useState("");
 
   const [turns, setTurns] = useState<ChatTurn[]>([]);
 
-  const [loading, setLoading] = useState(false);
+  const [initialCredentials] = useState(
+    () => persistent ? readCredentials() : null
+  );
+
+  const [credentials, setCredentials] =
+    useState<ConversationCredentials | null>(
+      initialCredentials
+    );
+
+  const [nextPosition, setNextPosition] = useState(0);
+
+  const [restoring, setRestoring] =
+    useState(Boolean(initialCredentials));
+
+  const [operation, setOperation] = useState<
+    "idle" | "sending" | "clearing"
+  >("idle");
+
+  const [notice, setNotice] = useState("");
+
+  const [needsRestore, setNeedsRestore] =
+    useState(false);
+
+  const loading = restoring || operation !== "idle";
+  const chatDisabled = loading || needsRestore;
+
+
+  useEffect(() => {
+
+    if (!initialCredentials) {
+      return;
+    }
+
+    let active = true;
+
+    void loadConversation(initialCredentials)
+      .then(history => {
+
+        if (!active) {
+          return;
+        }
+
+        setTurns(restoreTurns(history));
+        setNextPosition(history.next_position);
+        setNeedsRestore(false);
+
+      })
+      .catch(error => {
+
+        if (!active) {
+          return;
+        }
+
+        if (
+          error instanceof ConversationApiError &&
+          error.status === 404
+        ) {
+
+          try {
+            forgetCredentials(initialCredentials);
+            setCredentials(null);
+            setNextPosition(0);
+            setNotice("The saved conversation is no longer available.");
+          } catch {
+            setNeedsRestore(true);
+            setNotice("Unable to remove expired conversation credentials.");
+          }
+
+        } else {
+
+          setNeedsRestore(true);
+          setNotice(
+            "Unable to restore the conversation. Refresh to retry."
+          );
+
+        }
+
+      })
+      .finally(() => {
+        if (active) {
+          setRestoring(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+
+  }, [initialCredentials]);
 
 
   async function askQuestion(text: string) {
 
     const trimmed = text.trim();
 
-    if (!trimmed || loading) {
+    if (!trimmed || chatDisabled) {
       return;
     }
 
-    // Read prior completed turns before appending the new question.
     const history = buildHistory(turns);
 
     setQuestion("");
-    setLoading(true);
+    setNotice("");
+    setOperation("sending");
 
     setTurns(previous => [
       ...previous,
@@ -109,50 +258,91 @@ export default function ResearchCopilot() {
 
     try {
 
-      const response = await fetch(
-        `${API_BASE_URL}/api/agent/chat`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            question: trimmed,
-            ...(history.length > 0 ? { history } : {}),
-          }),
+      let data: AgentResponse;
+
+      if (persistent) {
+
+        let activeCredentials = credentials;
+        let position = nextPosition;
+
+        if (!activeCredentials) {
+
+          activeCredentials = await createConversation();
+
+          try {
+            storeCredentials(activeCredentials);
+          } catch {
+
+            await deleteConversation(activeCredentials)
+              .catch(() => undefined);
+
+            throw new Error(
+              "Unable to save conversation credentials in this browser."
+            );
+
+          }
+
+          setCredentials(activeCredentials);
+
+          position = 0;
+
         }
-      );
 
-      if (!response.ok) {
-
-        const error = await response.json()
-          .catch(() => null);
-
-        throw new Error(
-          typeof error?.detail === "string"
-            ? error.detail
-            : `Request failed (${response.status})`
+        const result = await sendPersistentQuestion(
+          activeCredentials,
+          trimmed,
+          position
         );
-      }
 
-      const data: AgentResponse =
-        await response.json();
+        data = result;
 
-      if (
-        typeof data.answer !== "string" ||
-        !Array.isArray(data.tool_calls)
-      ) {
-        throw new Error("Invalid agent response.");
+        setNextPosition(result.next_position);
+
+      } else {
+
+        const response = await fetch(
+          `${API_BASE_URL}/api/agent/chat`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              question: trimmed,
+              ...(history.length > 0 ? { history } : {}),
+            }),
+          }
+        );
+
+        if (!response.ok) {
+
+          const error = await response.json()
+            .catch(() => null);
+
+          throw new Error(
+            typeof error?.detail === "string"
+              ? error.detail
+              : `Request failed (${response.status})`
+          );
+
+        }
+
+        data = await response.json();
+
+        if (
+          typeof data.answer !== "string" ||
+          !Array.isArray(data.tool_calls)
+        ) {
+          throw new Error("Invalid agent response.");
+        }
+
       }
 
       setTurns(previous =>
-
         previous.map((turn, index) =>
-
           index === previous.length - 1
             ? { ...turn, response: data }
             : turn
-
         )
       );
 
@@ -164,21 +354,89 @@ export default function ResearchCopilot() {
           : "Unable to contact the research agent.";
 
       setTurns(previous =>
-
         previous.map((turn, index) =>
-
           index === previous.length - 1
             ? { ...turn, error: message }
             : turn
-
         )
       );
 
+      if (
+        persistent &&
+        error instanceof ConversationApiError &&
+        [401, 404, 409].includes(error.status)
+      ) {
+
+        setNeedsRestore(true);
+        setNotice(
+          "Refresh the page to reload the saved conversation."
+        );
+
+      }
+
     } finally {
 
-      setLoading(false);
+      setOperation("idle");
 
     }
+  }
+
+
+  async function clearConversation() {
+
+    if (loading) {
+      return;
+    }
+
+    if (persistent && credentials) {
+
+      if (!window.confirm(
+        "Permanently delete this conversation and its saved messages?"
+      )) {
+        return;
+      }
+
+      setOperation("clearing");
+
+      try {
+
+        try {
+          await deleteConversation(credentials);
+        } catch (error) {
+          if (
+            !(error instanceof ConversationApiError) ||
+            error.status !== 404
+          ) {
+            throw error;
+          }
+        }
+
+        forgetCredentials(credentials);
+
+        setCredentials(null);
+        setNextPosition(0);
+
+      } catch {
+
+        setNotice(
+          "Unable to clear the saved conversation. Please retry."
+        );
+
+        return;
+
+      } finally {
+
+        setOperation("idle");
+
+      }
+
+    }
+
+    setTurns([]);
+    setQuestion("");
+    setNeedsRestore(false);
+    setNotice("");
+
   }
 
 
@@ -217,7 +475,7 @@ export default function ResearchCopilot() {
       </header>
 
 
-      {turns.length === 0 && (
+      {turns.length === 0 && !restoring && (
 
         <div className="copilot-welcome">
 
@@ -229,7 +487,7 @@ export default function ResearchCopilot() {
 
               <button
                 key={text}
-                disabled={loading}
+                disabled={chatDisabled}
                 onClick={() => void askQuestion(text)}
               >
                 {text}
@@ -288,6 +546,13 @@ export default function ResearchCopilot() {
 </div>
 
 
+                {turn.restored ? (
+                  <p className="copilot-disclaimer">
+                    Saved answer. Retrieved tool evidence is not
+                    retained for restored messages.
+                  </p>
+                ) : (
+
                 <details className="copilot-evidence">
 
                   <summary>
@@ -335,6 +600,7 @@ export default function ResearchCopilot() {
                   )}
 
                 </details>
+                )}
 
               </div>
 
@@ -359,14 +625,23 @@ export default function ResearchCopilot() {
         {loading && (
 
           <div className="copilot-loading">
-            Retrieving research data and generating
-            an answer...
+            {restoring
+              ? "Restoring saved conversation..."
+              : operation === "clearing"
+                ? "Deleting saved conversation..."
+                : "Retrieving research data and generating an answer..."}
           </div>
 
         )}
 
       </div>
 
+
+      {notice && (
+        <p className="copilot-error" role="alert">
+          {notice}
+        </p>
+      )}
 
       <form
         className="copilot-form"
@@ -386,7 +661,7 @@ export default function ResearchCopilot() {
     ) {
       event.preventDefault();
 
-      if (!loading && question.trim()) {
+      if (!chatDisabled && question.trim()) {
         event.currentTarget.form?.requestSubmit();
       }
     }
@@ -394,7 +669,7 @@ export default function ResearchCopilot() {
   placeholder="Ask a research question..."
   maxLength={1000}
   rows={3}
-  disabled={loading}
+  disabled={chatDisabled}
   aria-label="Research question"
 />
 
@@ -403,8 +678,8 @@ export default function ResearchCopilot() {
           <button
             type="button"
             className="copilot-clear"
-            onClick={() => setTurns([])}
-            disabled={loading || turns.length === 0}
+            onClick={() => void clearConversation()}
+            disabled={loading || (turns.length === 0 && !credentials)}
           >
             Clear conversation
           </button>
@@ -412,7 +687,7 @@ export default function ResearchCopilot() {
           <button
             type="submit"
             className="copilot-send"
-            disabled={loading || !question.trim()}
+            disabled={chatDisabled || !question.trim()}
           >
             {loading ? "Processing..." : "Send"}
           </button>

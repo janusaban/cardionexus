@@ -31,6 +31,9 @@ COPY src ./src
 RUN python -m pip install --no-deps . \
     && python -m pip check
 
+COPY alembic.ini .
+COPY migrations ./migrations
+
 RUN useradd --create-home --uid 10001 appuser
 
 USER appuser

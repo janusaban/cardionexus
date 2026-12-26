@@ -11,6 +11,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from ollama import AsyncClient
 
+from cardionexus.agent_followup import resolve_benchmark_followup
 from cardionexus.agent_grounding import (
     finalize_research_answer,
     format_benchmark_table,
@@ -1738,6 +1739,77 @@ async def run_agent(
             f"{len(tools)} tools available",
             flush=True,
         )
+
+        # Deterministic benchmark follow-up routing.
+
+        if (
+            intent == "research"
+            and "get_model_benchmark" in allowed_tools
+        ):
+            followup_plan = resolve_benchmark_followup(
+                question,
+                prepare_history(history),
+            )
+
+            if followup_plan is not None:
+
+                print(
+                    "Contextual benchmark fast path.",
+                    flush=True,
+                )
+
+                result = await session.call_tool(
+                    "get_model_benchmark",
+                    arguments=followup_plan,
+                )
+
+                if result.isError:
+                    raise RuntimeError(
+                        "Contextual benchmark retrieval failed."
+                    )
+
+                data = result.structuredContent
+
+                if not isinstance(data, dict):
+                    raise TypeError(
+                        "Invalid benchmark result format."
+                    )
+
+                expected = {
+                    (item["model"], item["stage"])
+                    for item in followup_plan["configurations"]
+                }
+
+                actual = {
+                    (item["model"], item["stage"])
+                    for item in data["results"]
+                }
+
+                if (
+                    actual != expected
+                    or data["configurations_evaluated"]
+                    != len(expected)
+                    or data["ranking_metric"]
+                    != followup_plan["metric"]
+                ):
+                    raise RuntimeError(
+                        "Unexpected contextual benchmark result."
+                    )
+
+                executed_tools.append({
+                    "tool": "get_model_benchmark",
+                    "arguments": followup_plan,
+                    "result": data,
+                })
+
+                return {
+                    "answer": finalize_research_answer(
+                        "",
+                        executed_tools,
+                    ),
+                    "model": model,
+                    "tool_calls": executed_tools,
+                }
 
         # Mandatory article retrieval.
 

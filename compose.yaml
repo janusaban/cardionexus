@@ -1,5 +1,28 @@
 services:
 
+  postgres:
+
+    image: postgres:16
+
+    container_name: cardionexus-postgres
+
+    environment:
+      POSTGRES_DB: cardionexus
+      POSTGRES_USER: cardionexus
+      POSTGRES_PASSWORD: "${CARDIONEXUS_POSTGRES_PASSWORD:?Set database password in .env}"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "pg_isready -U cardionexus -d cardionexus"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
   backend:
 
     build:
@@ -15,6 +38,15 @@ services:
       CARDIONEXUS_OLLAMA_URL: "http://host.docker.internal:11434"
       CARDIONEXUS_API_BASE_URL: "http://127.0.0.1:8000"
       CARDIONEXUS_RAG_DIR: "/app/data/rag"
+      CARDIONEXUS_DATABASE_HOST: "postgres"
+      CARDIONEXUS_DATABASE_PORT: "5432"
+      CARDIONEXUS_DATABASE_NAME: "cardionexus"
+      CARDIONEXUS_DATABASE_USER: "cardionexus"
+      CARDIONEXUS_DATABASE_PASSWORD: "${CARDIONEXUS_POSTGRES_PASSWORD:?Set database password in .env}"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
 
     volumes:
       - ./data:/app/data:ro
@@ -47,3 +79,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+volumes:
+  postgres_data:

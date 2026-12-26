@@ -25,6 +25,9 @@ dependencies = [
     "mcp>=1,<2",
     "ollama>=0.6,<0.7",
     "pypdf==7.4.2",
+    "SQLAlchemy[asyncio]>=2,<3",
+    "psycopg[binary]>=3.2,<4",
+    "alembic>=1.14,<2",
 ]
 
 [project.optional-dependencies]
