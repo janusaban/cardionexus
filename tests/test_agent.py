@@ -33,7 +33,11 @@ def make_response(content="", calls=()):
 def mock_agent(monkeypatch):
     """Simulate Ollama and MCP without running live servers."""
 
-    def setup(responses, tool_error=False):
+    def setup(
+        responses,
+        tool_error=False,
+        intent="research",
+    ):
 
         tool = SimpleNamespace(
             name="get_model_performance",
@@ -49,6 +53,12 @@ def mock_agent(monkeypatch):
         )
 
         chat = AsyncMock(side_effect=responses)
+
+        monkeypatch.setattr(
+            agent,
+            "classify_intent",
+            AsyncMock(return_value=intent),
+        )
 
         session = SimpleNamespace(
             initialize=AsyncMock(),
@@ -275,3 +285,153 @@ def test_empty_question():
         asyncio.run(
             agent.run_agent("")
         )
+
+
+@pytest.mark.parametrize(
+    "greeting",
+    ["Hello", "Hi!", "Good morning"],
+)
+def test_greeting(greeting):
+
+    result = asyncio.run(
+        agent.run_agent(greeting)
+    )
+
+    assert "CardioNexus" in result["answer"]
+    assert result["tool_calls"] == []
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        (
+            '{"intent":"general","needs_clarification":false}',
+            "general",
+        ),
+        (
+            '{"intent":"research","needs_clarification":false}',
+            "research",
+        ),
+        (
+            '{"intent":"out_of_scope","needs_clarification":false}',
+            "out_of_scope",
+        ),
+        (
+            '{"intent":"clarification","needs_clarification":true}',
+            "clarification",
+        ),
+        (
+            '{"intent":"research","needs_clarification":true}',
+            "clarification",
+        ),
+        (
+            '{"intent":"unknown","needs_clarification":false}',
+            "clarification",
+        ),
+        (
+            '{"intent":"research"}',
+            "clarification",
+        ),
+        (
+            "invalid JSON",
+            "clarification",
+        ),
+        (
+            "[]",
+            "clarification",
+        ),
+    ],
+)
+def test_intent_classifier(content, expected):
+
+    client = SimpleNamespace(
+        chat=AsyncMock(
+            return_value=make_response(
+                content=content,
+            )
+        )
+    )
+
+    result = asyncio.run(
+        agent.classify_intent(
+            client,
+            "Example question",
+            agent.DEFAULT_MODEL,
+        )
+    )
+
+    assert result == expected
+
+def test_general_conversation(mock_agent):
+
+    session, chat = mock_agent(
+        [
+            make_response(
+                content=(
+                    "Machine learning learns "
+                    "patterns from data."
+                )
+            ),
+        ],
+        intent="general",
+    )
+
+    result = asyncio.run(
+        agent.run_agent(
+            "What is machine learning?"
+        )
+    )
+
+    assert "Machine learning" in result["answer"]
+    assert result["tool_calls"] == []
+    assert session.call_tool.await_count == 0
+    assert chat.await_count == 1
+
+
+def test_out_of_scope_question(mock_agent):
+
+    session, chat = mock_agent(
+        [],
+        intent="out_of_scope",
+    )
+
+    result = asyncio.run(
+        agent.run_agent(
+            "What is the capital of Japan?"
+        )
+    )
+
+    assert "CardioNexus" in result["answer"]
+    assert result["tool_calls"] == []
+
+    assert session.initialize.await_count == 0
+    assert session.call_tool.await_count == 0
+    assert chat.await_count == 0
+
+
+def test_clarification_question(mock_agent):
+
+    session, chat = mock_agent(
+        [
+            make_response(
+                content=(
+                    "Which models or feature stages "
+                    "would you like to compare?"
+                )
+            ),
+        ],
+        intent="clarification",
+    )
+
+    result = asyncio.run(
+        agent.run_agent(
+            "Which one is better?"
+        )
+    )
+
+    assert "would you like to compare" in result["answer"]
+    assert result["tool_calls"] == []
+
+    assert session.initialize.await_count == 0
+    assert session.call_tool.await_count == 0
+    assert chat.await_count == 1

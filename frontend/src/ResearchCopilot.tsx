@@ -2,6 +2,11 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+
+import "katex/dist/katex.min.css";
 
 import "./ResearchCopilot.css";
 
@@ -32,6 +37,40 @@ interface ChatTurn {
 }
 
 
+interface HistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const MAX_HISTORY_TURNS = 3;
+const MAX_HISTORY_MESSAGE_CHARS = 2000;
+
+
+function buildHistory(turns: ChatTurn[]): HistoryMessage[] {
+  return turns
+    .filter(turn => turn.response && !turn.error)
+    .slice(-MAX_HISTORY_TURNS)
+    .flatMap(turn => {
+      const answer = turn.response?.answer.trim();
+
+      if (!answer) {
+        return [];
+      }
+
+      return [
+        {
+          role: "user" as const,
+          content: turn.question.slice(0, MAX_HISTORY_MESSAGE_CHARS),
+        },
+        {
+          role: "assistant" as const,
+          content: answer.slice(0, MAX_HISTORY_MESSAGE_CHARS),
+        },
+      ];
+    });
+}
+
+
 const SUGGESTED_QUESTIONS = [
   "How many heartbeats are in our held-out dataset?",
   "Compare CNN Stage 3 and XGBoost Stage 3.",
@@ -57,6 +96,9 @@ export default function ResearchCopilot() {
       return;
     }
 
+    // Read prior completed turns before appending the new question.
+    const history = buildHistory(turns);
+
     setQuestion("");
     setLoading(true);
 
@@ -76,6 +118,7 @@ export default function ResearchCopilot() {
           },
           body: JSON.stringify({
             question: trimmed,
+            ...(history.length > 0 ? { history } : {}),
           }),
         }
       );
@@ -228,9 +271,21 @@ export default function ResearchCopilot() {
 
                 <strong>CardioNexus</strong>
 
-                <ReactMarkdown>
-                  {turn.response.answer}
-                </ReactMarkdown>
+                <div className="copilot-markdown">
+  <ReactMarkdown
+    remarkPlugins={[remarkGfm, remarkMath]}
+    rehypePlugins={[rehypeKatex]}
+    components={{
+      table: ({ children }) => (
+        <div className="copilot-table-scroll">
+          <table>{children}</table>
+        </div>
+      ),
+    }}
+  >
+    {turn.response.answer}
+  </ReactMarkdown>
+</div>
 
 
                 <details className="copilot-evidence">
@@ -319,16 +374,29 @@ export default function ResearchCopilot() {
       >
 
         <textarea
-          value={question}
-          onChange={event =>
-            setQuestion(event.target.value)
-          }
-          placeholder="Ask a research question..."
-          maxLength={1000}
-          rows={3}
-          disabled={loading}
-          aria-label="Research question"
-        />
+  value={question}
+  onChange={event =>
+    setQuestion(event.target.value)
+  }
+  onKeyDown={event => {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+
+      if (!loading && question.trim()) {
+        event.currentTarget.form?.requestSubmit();
+      }
+    }
+  }}
+  placeholder="Ask a research question..."
+  maxLength={1000}
+  rows={3}
+  disabled={loading}
+  aria-label="Research question"
+/>
 
         <div className="copilot-actions">
 

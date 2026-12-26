@@ -24,6 +24,7 @@ dependencies = [
     "httpx",
     "mcp>=1,<2",
     "ollama>=0.6,<0.7",
+    "pypdf==7.4.2",
 ]
 
 [project.optional-dependencies]

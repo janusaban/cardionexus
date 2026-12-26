@@ -13,6 +13,8 @@ services:
 
     environment:
       CARDIONEXUS_OLLAMA_URL: "http://host.docker.internal:11434"
+      CARDIONEXUS_API_BASE_URL: "http://127.0.0.1:8000"
+      CARDIONEXUS_RAG_DIR: "/app/data/rag"
 
     volumes:
       - ./data:/app/data:ro

@@ -230,3 +230,61 @@
     max-width: 95%;
   }
 }
+
+
+/* Research Copilot Markdown rendering */
+
+.copilot-assistant,
+.copilot-markdown {
+  min-width: 0;
+}
+
+.copilot-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+  border: 1px solid #dce7e2;
+  border-radius: 8px;
+}
+
+.copilot-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.copilot-markdown th,
+.copilot-markdown td {
+  padding: 12px 16px;
+  border-bottom: 1px solid #dce7e2;
+  text-align: left;
+}
+
+.copilot-markdown th {
+  background: #e1eee7;
+  color: #153e32;
+  font-weight: 600;
+}
+
+.copilot-markdown tbody tr:nth-child(even) {
+  background: #f0f5f2;
+}
+
+.copilot-markdown tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.copilot-markdown tbody tr:hover {
+  background: #e8f2ec;
+}
+
+.copilot-markdown .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 12px 0;
+}
+
+.copilot-markdown pre {
+  overflow-x: auto;
+}

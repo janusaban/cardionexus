@@ -184,3 +184,25 @@ def test_api_connection_failure(monkeypatch):
     ):
 
         mcp_server.get_json("/api/dataset")
+
+
+def test_feature_stages(api_bridge):
+
+    result = mcp_server.get_feature_stages()
+
+    stages = result["stages"]
+
+    assert len(stages) == 4
+
+    assert [
+        stage["stage"] for stage in stages
+    ] == ["S1", "S2", "S3", "S4"]
+
+    assert [
+        stage["auxiliary_features"] for stage in stages
+    ] == [0, 6, 13, 21]
+
+    assert all(
+        stage["waveform_samples"] == 255
+        for stage in stages
+    )
