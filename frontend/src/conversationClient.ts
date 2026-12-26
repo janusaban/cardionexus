@@ -1,6 +1,6 @@
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ??
-  (import.meta.env.PROD ? "" : "http://127.0.0.1:8000");
+import { API_BASE_URL } from "./apiConfig";
+
+export { API_BASE_URL };
 
 const STORAGE_KEY = "cardionexus.research-conversation.v1";
 
