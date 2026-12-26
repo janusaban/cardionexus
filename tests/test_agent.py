@@ -435,3 +435,67 @@ def test_clarification_question(mock_agent):
     assert session.initialize.await_count == 0
     assert session.call_tool.await_count == 0
     assert chat.await_count == 1
+
+@pytest.mark.parametrize(
+    "question, proposed_metric, expected_metric",
+    [
+        (
+            ("Compare CNN Stage 3 and XGBoost Stage 3 "
+            "and explain why our study used macro F1."),
+            "macro_f1",
+            None,
+        ),
+        (
+            ("Which model performs best overall and "
+            "why did our study choose macro F1?"),
+            "macro_f1",
+            "macro_f1",
+        ),
+        (
+            ("Which model has the highest accuracy overall "
+            "and why did our study choose macro F1?"),
+            "accuracy",
+            "accuracy",
+        ),
+        (
+            ("Which model has the highest accuracy overall "
+            "and why did our study choose macro F1?"),
+            "macro_f1",
+            None,
+        ),
+    ],
+)
+def test_classifier_validates_hybrid_plan(
+    question,
+    proposed_metric,
+    expected_metric,
+):
+
+    content = (
+        '{"intent":"hybrid",'
+        '"needs_clarification":false,'
+        f'"overall_benchmark_metric":"{proposed_metric}"'
+        '}'
+    )
+
+    client = SimpleNamespace(
+        chat=AsyncMock(
+            return_value=make_response(content=content)
+        )
+    )
+
+    result = asyncio.run(
+        agent.classify_intent(
+            client,
+            question,
+            agent.DEFAULT_MODEL,
+            include_plan=True,
+        )
+    )
+
+    assert result["intent"] == "hybrid"
+
+    assert (
+        result["overall_benchmark_metric"]
+        == expected_metric
+    )
