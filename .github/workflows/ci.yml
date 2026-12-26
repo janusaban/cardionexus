@@ -22,6 +22,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_DB: cardionexus_ci
+          POSTGRES_USER: cardionexus
+          POSTGRES_PASSWORD: cardionexus_ci_only
+
+        ports:
+          - 5432/tcp
+
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cardionexus -d cardionexus_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
 
       - name: Checkout repository
@@ -52,14 +70,30 @@ jobs:
 
       - name: Run artifact-independent Python tests
         run: |
+          python -m pytest -v -rs \
+            --ignore=tests/test_api.py \
+            --ignore=tests/test_explainability.py \
+            --ignore=tests/test_exports.py \
+            --ignore=tests/test_mcp.py \
+            --ignore=tests/test_recordings.py \
+            --ignore=tests/test_postgresql_integration.py
+
+      - name: Run PostgreSQL migrations and integration tests
+        env:
+          CARDIONEXUS_DATABASE_HOST: "127.0.0.1"
+          CARDIONEXUS_DATABASE_PORT: "${{ job.services.postgres.ports['5432'] }}"
+          CARDIONEXUS_DATABASE_NAME: "cardionexus_ci"
+          CARDIONEXUS_DATABASE_USER: "cardionexus"
+          CARDIONEXUS_DATABASE_PASSWORD: "cardionexus_ci_only"
+          CARDIONEXUS_RUN_DATABASE_TESTS: "1"
+
+        run: |
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m alembic check
+
           python -m pytest -v \
-            tests/test_import.py \
-            tests/test_annotations.py \
-            tests/test_dataset.py \
-            tests/test_features.py \
-            tests/test_preprocessing.py \
-            tests/test_pipeline.py \
-            tests/test_agent.py
+            tests/test_postgresql_integration.py
 
 
   frontend:
@@ -97,6 +131,9 @@ jobs:
     name: Build Docker images
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    env:
+      CARDIONEXUS_POSTGRES_PASSWORD: "ci-compose-only"
 
     needs:
       - backend
