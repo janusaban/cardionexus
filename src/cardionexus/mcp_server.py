@@ -7,7 +7,8 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict
 
-from cardionexus import rag_retrieval
+from cardionexus import rag_embeddings, rag_retrieval
+from cardionexus.agent_knowledge import select_verified_faq_passages
 
 API_BASE_URL = os.getenv(
     "CARDIONEXUS_API_BASE_URL",
@@ -378,6 +379,31 @@ def search_research_article(
             }
             for passage in passages
         ],
+    }
+
+
+@mcp.tool()
+def get_verified_article_faq(
+    topic: Literal["macro_f1_rationale"],
+) -> dict[str, Any]:
+    """Retrieve reviewed evidence for a verified methodology topic."""
+
+    records, _ = rag_embeddings.load_knowledge(
+        rag_retrieval.RAG_DIR / "knowledge.jsonl"
+    )
+
+    passages = select_verified_faq_passages(
+        topic,
+        records,
+    )
+
+    return {
+        "source": "research_article",
+        "collection": "knowledge",
+        "topic": topic,
+        "retrieval_method": "verified_source_lookup",
+        "result_count": len(passages),
+        "passages": passages,
     }
 
 

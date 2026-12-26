@@ -193,7 +193,7 @@ def test_article_mandatory_retrieval(mock_agent):
 
     result = asyncio.run(
         agent.run_agent(
-            "Why did our study choose macro F1?"
+            "How was macro F1 defined in our study?"
         )
     )
 
